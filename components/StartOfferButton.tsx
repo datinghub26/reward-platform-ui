@@ -101,6 +101,12 @@ export default function StartOfferButton({
     setLoading(true);
     setError("");
 
+    // Open synchronously on user click to avoid popup blockers after the async RPC
+    const offerWindow = window.open("about:blank", "_blank");
+    if (offerWindow) {
+      offerWindow.opener = null;
+    }
+
     try {
       const supabase = createClient();
       const { data, error: rpcError } = await supabase.rpc("create_offer_click", {
@@ -120,9 +126,22 @@ export default function StartOfferButton({
         throw new Error("The offer click could not be created.");
       }
 
-      window.location.assign(resolveTrackingUrl(trackingUrl, click, offerId, userIdNumber));
+      const targetUrl = resolveTrackingUrl(trackingUrl, click, offerId, userIdNumber);
+
+      if (offerWindow && !offerWindow.closed) {
+        offerWindow.location.replace(targetUrl);
+      } else {
+        const opened = window.open(targetUrl, "_blank", "noopener,noreferrer");
+        if (!opened) {
+          window.location.assign(targetUrl);
+        }
+      }
     } catch (err) {
+      if (offerWindow && !offerWindow.closed) {
+        offerWindow.close();
+      }
       setError(err instanceof Error ? err.message : "Unable to start this offer.");
+    } finally {
       setLoading(false);
     }
   }
