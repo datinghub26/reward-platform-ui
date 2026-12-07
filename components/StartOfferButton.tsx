@@ -53,6 +53,20 @@ function resolveTrackingUrl(
     throw new Error("The provider tracking URL is invalid.");
   }
 
+  // Replace hardcoded numeric /user/<id> path segment (e.g. /user/1/site/...) with the current user's ID
+  const hasUserMacro =
+    template.includes("{user_id}") ||
+    template.includes("%7Buser_id%7D") ||
+    template.includes("{USER_ID}") ||
+    template.includes("%7BUSER_ID%7D");
+
+  if (!hasUserMacro) {
+    parsedUrl.pathname = parsedUrl.pathname.replace(
+      /(\/user\/)\d+(?=\/|$)/i,
+      `$1${encodeURIComponent(userIdVal)}`
+    );
+  }
+
   // Ensure click_id is present even if the tracking URL had no {click_id} macro
   const hasClickMacro =
     template.includes("{click_id}") ||
