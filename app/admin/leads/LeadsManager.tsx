@@ -2,7 +2,17 @@
 
 import React, { useState, useMemo, useEffect } from "react";
 import { useRouter } from "next/navigation";
-import { reverseLeadAction, deleteLeadAction, bulkDeleteLeadsAction, getLeadDetailsAction, approveLeadAction, rejectLeadAction } from "./actions";
+import {
+  reverseLeadAction,
+  deleteLeadAction,
+  bulkDeleteLeadsAction,
+  bulkApproveLeadsAction,
+  bulkRejectLeadsAction,
+  bulkReverseLeadsAction,
+  getLeadDetailsAction,
+  approveLeadAction,
+  rejectLeadAction,
+} from "./actions";
 
 export interface AdminLeadRecord {
   id: string;
@@ -83,6 +93,9 @@ export default function LeadsManager({
   const [rejectingId, setRejectingId] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [bulkDeleting, setBulkDeleting] = useState(false);
+  const [bulkApproving, setBulkApproving] = useState(false);
+  const [bulkRejecting, setBulkRejecting] = useState(false);
+  const [bulkReversing, setBulkReversing] = useState(false);
   const [toast, setToast] = useState<{ text: string; type: "success" | "error" } | null>(null);
 
   const showToast = (text: string, type: "success" | "error" = "success") => {
@@ -270,6 +283,136 @@ export default function LeadsManager({
     }
   };
 
+  const isBulkBusy = bulkDeleting || bulkApproving || bulkRejecting || bulkReversing;
+
+  const selectedLeads = useMemo(
+    () => leads.filter((l) => selectedIds.has(l.id)),
+    [leads, selectedIds]
+  );
+  const pendingSelectedIds = useMemo(
+    () => selectedLeads.filter((l) => l.status === "pending").map((l) => l.id),
+    [selectedLeads]
+  );
+  const approvedSelectedIds = useMemo(
+    () => selectedLeads.filter((l) => l.status === "approved").map((l) => l.id),
+    [selectedLeads]
+  );
+
+  const handleBulkApprove = async () => {
+    if (pendingSelectedIds.length === 0 || isBulkBusy) return;
+    const count = pendingSelectedIds.length;
+    if (!window.confirm(`Approve ${count} selected pending lead${count > 1 ? "s" : ""} and credit points to users?`)) {
+      return;
+    }
+
+    setBulkApproving(true);
+    try {
+      const res = await bulkApproveLeadsAction(pendingSelectedIds);
+      if (res.success && res.approvedIds) {
+        const approvedSet = new Set(res.approvedIds);
+        setLeads((prev) =>
+          prev.map((l) => (approvedSet.has(l.id) ? { ...l, status: "approved" } : l))
+        );
+        setSelectedIds((prev) => {
+          const next = new Set(prev);
+          res.approvedIds!.forEach((id) => next.delete(id));
+          return next;
+        });
+        if (inspectingLead && approvedSet.has(inspectingLead.id)) {
+          setInspectingLead({ ...inspectingLead, status: "approved" });
+        }
+        showToast(`${res.approvedIds.length} lead${res.approvedIds.length > 1 ? "s" : ""} approved successfully.`);
+        router.refresh();
+      } else {
+        showToast(res.error || "Failed to bulk approve leads", "error");
+      }
+    } catch (err: unknown) {
+      showToast((err as Error).message || "Failed to bulk approve leads", "error");
+    } finally {
+      setBulkApproving(false);
+    }
+  };
+
+  const handleBulkReject = async () => {
+    if (pendingSelectedIds.length === 0 || isBulkBusy) return;
+    const count = pendingSelectedIds.length;
+    const reason = window.prompt(
+      `Reason for rejecting ${count} selected pending lead${count > 1 ? "s" : ""} (optional):`,
+      "Advertiser verification failed"
+    );
+    if (reason === null) return;
+
+    setBulkRejecting(true);
+    try {
+      const res = await bulkRejectLeadsAction({
+        conversionIds: pendingSelectedIds,
+        reason: reason.trim(),
+      });
+      if (res.success && res.rejectedIds) {
+        const rejectedSet = new Set(res.rejectedIds);
+        setLeads((prev) =>
+          prev.map((l) => (rejectedSet.has(l.id) ? { ...l, status: "rejected" } : l))
+        );
+        setSelectedIds((prev) => {
+          const next = new Set(prev);
+          res.rejectedIds!.forEach((id) => next.delete(id));
+          return next;
+        });
+        if (inspectingLead && rejectedSet.has(inspectingLead.id)) {
+          setInspectingLead({ ...inspectingLead, status: "rejected" });
+        }
+        showToast(`${res.rejectedIds.length} lead${res.rejectedIds.length > 1 ? "s" : ""} rejected.`);
+        router.refresh();
+      } else {
+        showToast(res.error || "Failed to bulk reject leads", "error");
+      }
+    } catch (err: unknown) {
+      showToast((err as Error).message || "Failed to bulk reject leads", "error");
+    } finally {
+      setBulkRejecting(false);
+    }
+  };
+
+  const handleBulkReverse = async () => {
+    if (approvedSelectedIds.length === 0 || isBulkBusy) return;
+    const count = approvedSelectedIds.length;
+    const reason = window.prompt(
+      `Reason for reversing ${count} selected approved lead${count > 1 ? "s" : ""}:`,
+      "Manual Admin Reversal"
+    );
+    if (reason === null) return;
+
+    setBulkReversing(true);
+    try {
+      const res = await bulkReverseLeadsAction({
+        conversionIds: approvedSelectedIds,
+        reason: reason.trim() || "Manual Admin Reversal",
+      });
+      if (res.success && res.reversedIds) {
+        const reversedSet = new Set(res.reversedIds);
+        setLeads((prev) =>
+          prev.map((l) => (reversedSet.has(l.id) ? { ...l, status: "reversed" } : l))
+        );
+        setSelectedIds((prev) => {
+          const next = new Set(prev);
+          res.reversedIds!.forEach((id) => next.delete(id));
+          return next;
+        });
+        if (inspectingLead && reversedSet.has(inspectingLead.id)) {
+          setInspectingLead({ ...inspectingLead, status: "reversed" });
+        }
+        showToast(`${res.reversedIds.length} lead${res.reversedIds.length > 1 ? "s" : ""} reversed successfully.`);
+        router.refresh();
+      } else {
+        showToast(res.error || "Failed to bulk reverse leads", "error");
+      }
+    } catch (err: unknown) {
+      showToast((err as Error).message || "Failed to bulk reverse leads", "error");
+    } finally {
+      setBulkReversing(false);
+    }
+  };
+
   // Bulk Delete Leads
   const handleBulkDelete = async () => {
     if (selectedIds.size === 0) return;
@@ -452,33 +595,104 @@ export default function LeadsManager({
             </span>
 
             {selectedIds.size > 0 && (
-              <button
-                type="button"
-                className="admin-action-btn action-red"
-                onClick={handleBulkDelete}
-                disabled={bulkDeleting}
-                style={{
-                  padding: "5px 12px",
-                  fontSize: "12px",
-                  fontWeight: 600,
-                  borderRadius: "6px",
-                  display: "inline-flex",
-                  alignItems: "center",
-                  gap: "6px",
-                  cursor: bulkDeleting ? "not-allowed" : "pointer",
-                  opacity: bulkDeleting ? 0.7 : 1,
-                  backgroundColor: "rgba(239, 68, 68, 0.15)",
-                  border: "1px solid rgba(239, 68, 68, 0.4)",
-                  color: "#f87171",
-                }}
-              >
-                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                  <path d="M3 6h18"/>
-                  <path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/>
-                  <path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/>
-                </svg>
-                <span>{bulkDeleting ? "Deleting..." : `Delete Selected (${selectedIds.size})`}</span>
-              </button>
+              <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
+                <button
+                  type="button"
+                  className="admin-action-btn action-green"
+                  onClick={handleBulkApprove}
+                  disabled={isBulkBusy || pendingSelectedIds.length === 0}
+                  style={{
+                    padding: "5px 12px",
+                    fontSize: "12px",
+                    fontWeight: 600,
+                    borderRadius: "6px",
+                    display: "inline-flex",
+                    alignItems: "center",
+                    gap: "6px",
+                    cursor: isBulkBusy || pendingSelectedIds.length === 0 ? "not-allowed" : "pointer",
+                    opacity: isBulkBusy || pendingSelectedIds.length === 0 ? 0.5 : 1,
+                    backgroundColor: "rgba(34, 197, 94, 0.15)",
+                    border: "1px solid rgba(34, 197, 94, 0.4)",
+                    color: "#4ade80",
+                  }}
+                >
+                  <span>{bulkApproving ? "Approving..." : `Approve (${pendingSelectedIds.length})`}</span>
+                </button>
+
+                <button
+                  type="button"
+                  className="admin-action-btn action-red"
+                  onClick={handleBulkReject}
+                  disabled={isBulkBusy || pendingSelectedIds.length === 0}
+                  style={{
+                    padding: "5px 12px",
+                    fontSize: "12px",
+                    fontWeight: 600,
+                    borderRadius: "6px",
+                    display: "inline-flex",
+                    alignItems: "center",
+                    gap: "6px",
+                    cursor: isBulkBusy || pendingSelectedIds.length === 0 ? "not-allowed" : "pointer",
+                    opacity: isBulkBusy || pendingSelectedIds.length === 0 ? 0.5 : 1,
+                    backgroundColor: "rgba(239, 68, 68, 0.15)",
+                    border: "1px solid rgba(239, 68, 68, 0.4)",
+                    color: "#f87171",
+                  }}
+                >
+                  <span>{bulkRejecting ? "Rejecting..." : `Reject (${pendingSelectedIds.length})`}</span>
+                </button>
+
+                <button
+                  type="button"
+                  className="admin-action-btn action-yellow"
+                  onClick={handleBulkReverse}
+                  disabled={isBulkBusy || approvedSelectedIds.length === 0}
+                  style={{
+                    padding: "5px 12px",
+                    fontSize: "12px",
+                    fontWeight: 600,
+                    borderRadius: "6px",
+                    display: "inline-flex",
+                    alignItems: "center",
+                    gap: "6px",
+                    cursor: isBulkBusy || approvedSelectedIds.length === 0 ? "not-allowed" : "pointer",
+                    opacity: isBulkBusy || approvedSelectedIds.length === 0 ? 0.5 : 1,
+                    backgroundColor: "rgba(234, 179, 8, 0.15)",
+                    border: "1px solid rgba(234, 179, 8, 0.4)",
+                    color: "#facc15",
+                  }}
+                >
+                  <span>{bulkReversing ? "Reversing..." : `Reverse (${approvedSelectedIds.length})`}</span>
+                </button>
+
+                <button
+                  type="button"
+                  className="admin-action-btn action-red"
+                  onClick={handleBulkDelete}
+                  disabled={isBulkBusy}
+                  style={{
+                    padding: "5px 12px",
+                    fontSize: "12px",
+                    fontWeight: 600,
+                    borderRadius: "6px",
+                    display: "inline-flex",
+                    alignItems: "center",
+                    gap: "6px",
+                    cursor: isBulkBusy ? "not-allowed" : "pointer",
+                    opacity: isBulkBusy ? 0.7 : 1,
+                    backgroundColor: "rgba(239, 68, 68, 0.15)",
+                    border: "1px solid rgba(239, 68, 68, 0.4)",
+                    color: "#f87171",
+                  }}
+                >
+                  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                    <path d="M3 6h18"/>
+                    <path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/>
+                    <path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/>
+                  </svg>
+                  <span>{bulkDeleting ? "Deleting..." : `Delete (${selectedIds.size})`}</span>
+                </button>
+              </div>
             )}
           </div>
 
@@ -513,7 +727,7 @@ export default function LeadsManager({
                     onChange={handleSelectAll}
                     checked={
                       filteredLeads.length > 0 &&
-                      selectedIds.size === filteredLeads.length
+                      filteredLeads.every((l) => selectedIds.has(l.id))
                     }
                   />
                 </th>
