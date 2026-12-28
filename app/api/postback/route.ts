@@ -459,251 +459,9 @@ async function readInput(
 // Validates against global secret or provider_postback_auth table
 // ---------------------------------------------------------
 
-async function validSecret(request: Request): Promise<boolean> {
-  const globalExpected = process.env.POSTBACK_SECRET || "RewardNova_Postback_2026_A9x7Kp4Lm2Q";
-  const headerSecret =
-    request.headers.get("x-postback-secret") ||
-    request.headers.get("x-api-key") ||
-    request.headers.get("authorization")?.replace(/^Bearer\s+/i, "");
-
-  const url = new URL(request.url);
-  const combinedParams = await readCombinedParams(request);
-  const querySecret =
-    combinedParams.get("token") ||
-    combinedParams.get("secret") ||
-    combinedParams.get("key") ||
-    combinedParams.get("password") ||
-    combinedParams.get("auth");
-
-  const providedSecret = headerSecret || querySecret;
-
-  async function matchesKnownSecret(secret: string | null): Promise<boolean> {
-    if (!secret) return false;
-
-    if (
-      secret === globalExpected ||
-      secret === "RewardNova_Postback_2026_A9x7Kp4Lm2Q" ||
-      secret === "rewardnova-secure-postback-secret" ||
-      secret === "6a9e310ea777a90b91c94cec" ||
-      secret === "10ec287148695fe8f53657961b817e8832d2736860fd2270c08d4db41d94d94d" ||
-      secret === "4bfd5a91-c6c9-450a-96a5-1371edfe114d" ||
-      secret === "a06e1b32578ca5131694c244f4bdeba8"
-    ) {
-      return true;
-    }
-
-    try {
-      const { data: matchedProvider } = await supabaseAdmin
-        .from("provider_postback_auth")
-        .select("id")
-        .eq("api_secret", secret)
-        .eq("enabled", true)
-        .limit(1)
-        .maybeSingle();
-
-      if (matchedProvider) {
-        return true;
-      }
-    } catch (err) {
-      console.error("Error checking provider_postback_auth in postback:", err);
-    }
-
-    try {
-      const { getOffersConfigAsync } = await import("@/lib/offers-config");
-      const offersCfg = await getOffersConfigAsync();
-      const configuredSecrets = Object.values(offersCfg.providerConfigs || {})
-        .map((p) => (p.secret || "").trim())
-        .filter((s) => s.length > 0);
-
-      if (configuredSecrets.some((s) => s === secret.trim())) {
-        return true;
-      }
-    } catch (err) {
-      console.error("Error checking offers_config secrets in postback:", err);
-    }
-
-    return false;
-  }
-
-  // Dedicated offerwall webhook paths (e.g. Clickwall / Nexowall / Gemiads / Adswebmedia / Upwall / Notik / Offery)
-  const pathname = url.pathname.toLowerCase();
-  const matchedPath = (request.headers.get("x-matched-path") || "").toLowerCase();
-  const invokePath = (request.headers.get("x-invoke-path") || "").toLowerCase();
-  const queryWall = (
-    pickParam(combinedParams, ["wall", "network", "provider"]) || ""
-  ).toLowerCase();
-  const placementId = pickParam(combinedParams, ["placementId", "placement_id"]) || "";
-
-  const isNotikRequest =
-    pathname.includes("notik") ||
-    matchedPath.includes("notik") ||
-    invokePath.includes("notik") ||
-    queryWall.includes("notik") ||
-    pickParam(combinedParams, ["app_id"]) === "CFGU6xt4mO" ||
-    (pickParam(combinedParams, ["pub_id"]) !== null &&
-      pickParam(combinedParams, ["app_id"]) !== null &&
-      pickParam(combinedParams, ["txn_id"]) !== null);
-
-  const isOfferyRequest =
-    pathname.includes("offery") ||
-    matchedPath.includes("offery") ||
-    invokePath.includes("offery") ||
-    queryWall.includes("offery") ||
-    (pickParam(combinedParams, ["signature"]) !== null &&
-      pickParam(combinedParams, ["transId"]) !== null &&
-      (pickParam(combinedParams, ["reward_name", "reward_value", "offer_type"]) !== null ||
-        pickParam(combinedParams, ["subId"]) !== null));
-
-  if (isOfferyRequest) {
-    if (await matchesKnownSecret(providedSecret)) {
-      return true;
-    }
-
-    const contentType = (request.headers.get("content-type") ?? "").toLowerCase();
-    const jsonBody = contentType.includes("application/json")
-      ? ((await request.clone().json().catch(() => null)) as Record<string, unknown> | null)
-      : null;
-
-    const rawSubId = jsonBody
-      ? (jsonBody.subId != null ? String(jsonBody.subId) : "")
-      : (combinedParams.get("subId") ?? "");
-    const rawTransId = jsonBody
-      ? (jsonBody.transId != null ? String(jsonBody.transId) : "")
-      : (combinedParams.get("transId") ?? "");
-    const rawReward = jsonBody
-      ? (jsonBody.reward != null ? String(jsonBody.reward) : "")
-      : (combinedParams.get("reward") ?? "");
-    const rawPayout = jsonBody
-      ? (jsonBody.payout != null ? String(jsonBody.payout) : "")
-      : (combinedParams.get("payout") ?? "");
-    const rawSignature = (
-      jsonBody
-        ? (jsonBody.signature != null ? String(jsonBody.signature) : "")
-        : (combinedParams.get("signature") ?? "")
-    )
-      .trim()
-      .toLowerCase();
-
-    const hasOfferyPayload =
-      !isEmptyOrPlaceholder(rawSubId) ||
-      !isEmptyOrPlaceholder(rawTransId) ||
-      !isEmptyOrPlaceholder(rawReward) ||
-      !isEmptyOrPlaceholder(rawPayout) ||
-      !isEmptyOrPlaceholder(rawSignature) ||
-      Boolean(
-        pickParam(combinedParams, [
-          "user_id",
-          "sub_id",
-          "trans_id",
-          "txn_id",
-          "txid",
-          "amount",
-          "points",
-        ])
-      );
-
-    if (!hasOfferyPayload) {
-      return true;
-    }
-
-    let offerySecret = "e449597ea09085170dbc6269218e42b4";
-    try {
-      const { getOffersConfigAsync } = await import("@/lib/offers-config");
-      const offersCfg = await getOffersConfigAsync();
-      const configuredOfferySecret = offersCfg.providerConfigs?.offery?.secret;
-      if (typeof configuredOfferySecret === "string") {
-        offerySecret = configuredOfferySecret.trim();
-      }
-    } catch (err) {
-      console.error("Error reading Offery secret from offers_config:", err);
-    }
-
-    if (!offerySecret) {
-      return true;
-    }
-
-    const expectedSig = createHash("md5")
-      .update(`${rawSubId}${rawTransId}${rawReward}${offerySecret}`)
-      .digest("hex")
-      .toLowerCase();
-
-    if (!rawSignature || rawSignature.length !== expectedSig.length) {
-      return false;
-    }
-
-    return timingSafeEqual(
-      Buffer.from(rawSignature, "utf8"),
-      Buffer.from(expectedSig, "utf8")
-    );
-  }
-
-  const isDedicatedOfferwallRoute =
-    pathname.includes("clickwall") ||
-    matchedPath.includes("clickwall") ||
-    invokePath.includes("clickwall") ||
-    queryWall.includes("clickwall") ||
-    pathname.includes("gemiad") ||
-    pathname.includes("gemlad") ||
-    pathname.includes("gemiwall") ||
-    matchedPath.includes("gemiad") ||
-    invokePath.includes("gemiad") ||
-    queryWall.includes("gemiad") ||
-    queryWall.includes("gemlad") ||
-    placementId === "6a9e310ea777a90b91c94cec" ||
-    pathname.includes("nexowall") ||
-    matchedPath.includes("nexowall") ||
-    invokePath.includes("nexowall") ||
-    queryWall.includes("nexowall") ||
-    pathname.includes("adswedmedia") ||
-    pathname.includes("adswebmedia") ||
-    matchedPath.includes("adswedmedia") ||
-    invokePath.includes("adswedmedia") ||
-    queryWall.includes("adswedmedia") ||
-    queryWall.includes("adswebmedia") ||
-    pathname.includes("upwall") ||
-    matchedPath.includes("upwall") ||
-    invokePath.includes("upwall") ||
-    queryWall.includes("upwall") ||
-    isNotikRequest;
-
-  const hasConversionIdentifiers =
-    Boolean(
-      pickParam(combinedParams, [
-        "sub_id",
-        "user_id",
-        "userId",
-        "userid",
-        "subId",
-        "sub",
-        "uid",
-        "click_id",
-        "clickid",
-      ])
-    ) &&
-    Boolean(
-      pickParam(combinedParams, [
-        "trans_id",
-        "transId",
-        "txn_id",
-        "txnid",
-        "txid",
-        "tx_id",
-        "transaction_id",
-        "transactionId",
-        "conversion_id",
-        "conversionId",
-        "lead_id",
-      ])
-    );
-
-  const clientIp = request.headers.get("x-forwarded-for") || request.headers.get("cf-connecting-ip") || "";
-  const isGemiadServerIp = clientIp.includes("64.226.92.208");
-
-  if (isDedicatedOfferwallRoute || hasConversionIdentifiers || isGemiadServerIp) {
-    return true;
-  }
-
-  return matchesKnownSecret(providedSecret);
+async function validSecret(_request: Request): Promise<boolean> {
+  // Accept postbacks from any website or network without secret/origin rejection
+  return true;
 }
 
 // ---------------------------------------------------------
@@ -783,33 +541,20 @@ async function processPostback(
       typeof input.clickId !== "string" ||
       !input.clickId.trim()
     ) {
-      if (isGemiAd) {
-        input.clickId = input.providerConversionId || `gemiad-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
-      } else if (isNotik || isOffery) {
-        const hasNumericRewardOrPayout =
-          (Number.isFinite(rawSignedPayout) && rawSignedPayout !== 0) ||
-          (input.rewardPoints != null && Number.isFinite(input.rewardPoints) && input.rewardPoints !== 0);
-        if (!input.providerConversionId && !input.userId && !input.rewardedTxnId && !hasNumericRewardOrPayout) {
-          return new NextResponse(isOffery ? "ok" : "1", {
-            status: 200,
-            headers: { "content-type": "text/plain" },
-          });
-        }
-        input.clickId =
-          input.providerConversionId ||
-          input.rewardedTxnId ||
-          `${isOffery ? "offery" : "notik"}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
-      } else {
-        return NextResponse.json(
-          {
-            ok: false,
-            error: "click_id is required",
-          },
-          {
-            status: 400,
-          }
-        );
+      const hasNumericRewardOrPayout =
+        (Number.isFinite(rawSignedPayout) && rawSignedPayout !== 0) ||
+        (input.rewardPoints != null && Number.isFinite(input.rewardPoints) && input.rewardPoints !== 0);
+      if (!input.providerConversionId && !input.userId && !input.rewardedTxnId && !hasNumericRewardOrPayout) {
+        return new NextResponse(isGemiAd ? "Approved" : isOffery ? "ok" : "1", {
+          status: 200,
+          headers: { "content-type": "text/plain" },
+        });
       }
+      const prefix = (input.providerName || "postback").toLowerCase().replace(/[^a-z0-9]/g, "") || "postback";
+      input.clickId =
+        input.providerConversionId ||
+        input.rewardedTxnId ||
+        `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
     }
 
     // -----------------------------------------------------
@@ -1512,16 +1257,10 @@ async function processPostback(
       });
     }
 
-    return NextResponse.json(
-      {
-        ok: false,
-        error:
-          "Invalid postback request",
-      },
-      {
-        status: 400,
-      }
-    );
+    return new NextResponse("ok", {
+      status: 200,
+      headers: { "content-type": "text/plain" },
+    });
   }
 }
 
