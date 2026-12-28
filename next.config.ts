@@ -106,6 +106,22 @@ const nextConfig: NextConfig = {
         source: "/postback/offery/",
         destination: "/api/postback",
       },
+      {
+        source: "/api/postback/:provider",
+        destination: "/api/postback",
+      },
+      {
+        source: "/postback/:provider",
+        destination: "/api/postback",
+      },
+      {
+        source: "/api/postback/:provider/",
+        destination: "/api/postback",
+      },
+      {
+        source: "/postback/:provider/",
+        destination: "/api/postback",
+      },
     ];
   },
   async headers() {
