@@ -117,6 +117,19 @@ export const DEFAULT_PROVIDERS: OfferwallProvider[] = [
     description: "High-paying mobile apps, web tasks, and surveys with instant reward credit.",
     color: "#14b8a6",
   },
+  {
+    id: "cpalead",
+    name: "CPAlead",
+    type: "offer",
+    badge: "80%",
+    active: true,
+    urlTemplate: "https://www.directcpi.com/wall/Cv7PFSyN?subid={user_id}",
+    show_rate: true,
+    rate: "5",
+    logo: "💰",
+    description: "High-converting mobile apps, surveys, and CPA offers with instant rewards.",
+    color: "#2563eb",
+  },
 ];
 
 /**
