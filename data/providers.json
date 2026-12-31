@@ -115,5 +115,18 @@
     "active": true,
     "show_rate": true,
     "description": "Quick PTC ads, shortlinks, video tasks, and instant micropayments."
+  },
+  {
+    "id": "cpalead",
+    "url": "https://www.directcpi.com/wall/Cv7PFSyN?subid={user_id}",
+    "logo": "💰",
+    "name": "CPAlead",
+    "rate": "5",
+    "type": "offer",
+    "badge": "80%",
+    "color": "#2563eb",
+    "active": true,
+    "show_rate": true,
+    "description": "High-converting mobile apps, surveys, and CPA offers with instant rewards."
   }
 ]
